@@ -1,0 +1,18 @@
+{
+  "name": "taskshift",
+  "publisher": "rinnegannn",
+  "displayName": "Taskshift",
+  "description": "Open a routed coding session or inspect local usage.",
+  "repository": "https://github.com/rinnegannn/taskshift",
+  "version": "0.2.0",
+  "license": "MIT",
+  "engines": {"vscode": "^1.85.0"},
+  "capabilities": {"untrustedWorkspaces": {"supported": false}},
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {"command": "taskshift.start", "title": "Taskshift: Start Routed Session"},
+      {"command": "taskshift.stats", "title": "Taskshift: Show Usage"}
+    ]
+  }
+}

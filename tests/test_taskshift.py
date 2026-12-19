@@ -43,7 +43,7 @@ class Integration(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.env = {"PATH": tmp.name}
+        self.env = {"PATH": tmp.name, "TASKSHIFT_HOME": tmp.name}
 
     def fake(self, name, body):
         path = self.root / name
@@ -110,3 +110,119 @@ print(json.dumps({"type":"turn.completed","usage":{"output_tokens":3}}))""")
                      ("-p", "claude", "--read-only"), ("--chat",)]:
             self.assertEqual(self.cli("-n", *args).returncode, 2)
         self.assertEqual(self.cli("-n", prompt=" ").returncode, 2)
+
+    def config(self, **settings):
+        (self.root / "config.json").write_text(json.dumps(settings))
+
+    def codex(self):
+        self.fake("codex", '''print(json.dumps({"type":"item.completed",
+    "item":{"type":"agent_message","text":sys.stdin.read()}}))
+print(json.dumps({"type":"turn.completed","usage":
+    {"input_tokens":100,"cached_input_tokens":50,"output_tokens":20}}))''')
+
+    def stats(self):
+        return json.loads(self.cli("--stats", "--json").stdout)
+
+    def test_money_and_privacy(self):
+        self.codex()
+        self.config(rates={"gpt-6-luna": [2, 1, 10]})
+        self.cli("--report", prompt="Fix typo confidential-123")
+        row, = self.stats()
+        self.assertAlmostEqual(row["usd"], 0.00035)
+        self.assertEqual(row["cached"], 50)
+        self.assertNotIn(b"confidential-123", (self.root / "usage.sqlite3").read_bytes())
+        self.assertNotEqual(self.cli("--daily-usd", "0.0003").returncode, 0)
+        self.assertEqual(self.stats()[0]["calls"], 1)
+
+    def test_missing_rates(self):
+        self.codex()
+        result = self.cli("--monthly-usd", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.stats(), [])
+
+    def test_tokens_count_cache_once(self):
+        self.codex()
+        for expected in [0, 0, 1]:
+            self.assertEqual(self.cli("--monthly-tokens", "121").returncode, expected)
+        self.assertEqual(self.stats()[0]["calls"], 2)
+
+    def test_escalate_once_and_learn(self):
+        self.codex()
+        self.fake("verify", "sys.exit(1)")
+        for _ in range(3):
+            result = self.cli("--check", "verify", "--escalate")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("verification failed", result.stderr)
+        self.assertEqual(sum(row["failed"] for row in self.stats()), 6)
+        self.assertEqual(json.loads(self.cli("-n", "--learn").stdout)["tier"], "balanced")
+        self.assertEqual(json.loads(self.cli("-n").stdout)["tier"], "fast")
+
+    def test_failed_provider_never_retried(self):
+        self.fake("codex", "sys.exit(9)")
+        self.fake("verify", "sys.exit(1)")
+        self.assertEqual(self.cli("--check", "verify", "--escalate").returncode, 9)
+        self.assertEqual(self.stats()[0]["calls"], 1)
+
+    def test_automatic_routes_and_steps(self):
+        self.config(routes={"fast": "ollama", "deep": "claude"})
+        result = self.cli("--auto", "--steps", "--split", "-n",
+                          prompt="Fix a typo, then implement an endpoint\nReview OAuth")
+        self.assertEqual([json.loads(s)["provider"] for s in result.stdout.splitlines()],
+                         ["ollama", "codex", "claude"])
+        self.assertEqual(self.stats(), [])
+
+    def test_standalone(self):
+        cmd = json.loads(self.cli("--standalone", "-n").stdout)["command"]
+        self.assertIn("read-only", cmd)
+        self.assertIn("--ephemeral", cmd)
+        self.assertTrue(self.cli("--standalone", "--check", "verify", "-n").returncode)
+
+    def test_context(self):
+        self.assertEqual(taskshift.with_context("now", [("old", "reply")], 1), "now")
+        self.assertIn("old", taskshift.with_context("now", [("old", "reply")], 100))
+
+    def test_claude_cache(self):
+        usage = dict(input_tokens=25, output_tokens=5, cache_read_input_tokens=20,
+                     cache_creation_input_tokens=10)
+        self.assertEqual(taskshift.measure("claude", "haiku", usage, 0.1, {}),
+                         (55, 20, 5, 0.1))
+
+    def test_compact_and_check(self):
+        self.codex()
+        self.fake("verify", "sys.exit(0)")
+        result = self.cli("--check", "verify", "--compact", prompt="one\n\n\ntwo")
+        self.assertEqual(result.stdout, "one\n\ntwo\n")
+        self.assertEqual(self.stats()[0]["passed"], 1)
+
+    def test_ollama(self):
+        self.fake("ollama", "print(sys.stdin.read())")
+        self.assertEqual(self.cli("-p", "ollama").stdout, "Fix typo\n")
+        self.assertTrue(self.cli("-p", "ollama", "--daily-tokens", "10").returncode)
+
+    def test_no_track(self):
+        self.codex()
+        self.config(track=True)
+        result = self.cli("--report", "--no-track")
+        self.assertIn("output_tokens", result.stderr)
+        self.assertFalse((self.root / "usage.sqlite3").exists())
+
+    def test_backfill(self):
+        self.codex()
+        self.cli("--track")
+        self.config(rates={"gpt-6-luna": [2, 1, 10]})
+        self.assertEqual(self.cli("--daily-usd", "1").returncode, 0)
+        self.assertAlmostEqual(self.stats()[0]["usd"], 0.0007)
+
+    def test_session(self):
+        from unittest.mock import patch
+        import io
+        self.codex()
+        output = io.StringIO()
+        with patch.object(taskshift, "HOME", self.root), patch.object(taskshift, "CONFIG", self.root / "config.json"), \
+                patch.dict(os.environ, self.env, clear=True), patch("sys.stdin.isatty", return_value=True), \
+                patch("sys.stdout", output), patch("sys.stderr", io.StringIO()), \
+                patch("builtins.input", side_effect=["Fix typo", "follow up", "/clear", "fresh", "/exit"]):
+            self.assertEqual(taskshift.main([]), 0)
+        self.assertIn("Previous conversation:", output.getvalue())
+        self.assertTrue(output.getvalue().endswith("\nfresh\n"))
+        self.assertEqual({r["tier"] for r in self.stats()}, {"fast", "balanced"})

@@ -16,3 +16,15 @@ jobs:
       - run: python -m pip install .
       - run: taskshift --dry-run "Fix a typo"
       - run: python -m unittest discover -s tests -v
+  integrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --prefix "$RUNNER_TEMP/smoke" --install-links .
+      - run: "$RUNNER_TEMP/smoke/node_modules/.bin/taskshift --version"
+      - run: node --check vscode/extension.js
+      - run: bash -n shell/taskshift.sh
+      - run: ruby -c Formula/taskshift.rb

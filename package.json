@@ -1,0 +1,9 @@
+{
+  "name": "taskshift-cli",
+  "version": "0.2.0",
+  "description": "Local coding model selection across Codex, Claude Code and Ollama",
+  "license": "MIT",
+  "repository": "github:rinnegannn/taskshift",
+  "bin": { "taskshift": "launcher.cjs" },
+  "files": ["launcher.cjs", "taskshift.py"]
+}

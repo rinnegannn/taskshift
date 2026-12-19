@@ -3,83 +3,140 @@
 [![Tests](https://github.com/rinnegannn/taskshift/actions/workflows/tests.yml/badge.svg)](https://github.com/rinnegannn/taskshift/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Choose a model automatically for each Codex or Claude Code task. Taskshift reads the prompt locally, picks a tier, and starts your installed CLI. Routing takes **zero model calls** and needs only the Python standard library.
+Route each coding request to a model using local rules. Start a conversation, run a single task, or verify work with your test suite and retry once on a stronger model. Routing uses **zero extra model calls**.
 
 ```console
-$ taskshift "Fix spelling in README.md"
+$ taskshift
+taskshift> Fix a typo in README.md
 taskshift → codex / gpt-6-luna (fast, small editing or explanation task)
-
-$ taskshift -p claude "Investigate intermittent checkout failures"
-taskshift → claude / opus (deep, complex diagnosis)
+taskshift> Implement pagination
+taskshift → codex / gpt-6.2-sol (balanced, general task or uncertain scope)
+taskshift> Investigate intermittent timeouts
+taskshift → codex / gpt-6.3-astra (deep, complex diagnosis)
 ```
 
-## Get started
+## Install
 
-Use Python 3.10+ and sign in to [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/quickstart). With Git and pipx installed, run
+Use Python 3.10+ and sign in to [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/quickstart). For local text generation, install Ollama and a model. Choose one installation method.
 
 ```sh
 pipx install git+https://github.com/rinnegannn/taskshift.git
-taskshift --doctor
-taskshift --dry-run "Implement pagination"
 ```
 
-You can also [download taskshift.py](https://raw.githubusercontent.com/rinnegannn/taskshift/main/taskshift.py) and run `python3 taskshift.py --help` directly. On Windows use `py taskshift.py --help`.
+Or download [taskshift.py](https://github.com/rinnegannn/taskshift/releases/latest/download/taskshift.py) and use `python3 taskshift.py` directly. The script has no third-party Python dependencies.
 
-From a trusted Git repository, try a real task with the provider you use.
+<details>
+<summary>npm, Homebrew, VS Code and shell shortcuts</summary>
+
+Install from GitHub via npm with Python and Git available.
 
 ```sh
-taskshift -p codex --read-only --report "Summarize the README in three bullets"
-taskshift -p claude --budget 0.50 --report "Summarize the README in three bullets"
+npm install -g github:rinnegannn/taskshift
 ```
 
-Taskshift prefers Codex when both are on PATH. Pin a provider with `-p` or `TASKSHIFT_PROVIDER` to control where prompts go. Taskshift never retries with another provider. `--doctor` shows paths and configured models. It cannot verify your account access.
+For Homebrew, use the repository as a custom tap.
 
-## How routing works
+```sh
+brew tap rinnegannn/taskshift https://github.com/rinnegannn/taskshift.git
+brew install rinnegannn/taskshift/taskshift
+```
+
+For VS Code, install the CLI on PATH, then download the VSIX from [Releases](https://github.com/rinnegannn/taskshift/releases/latest). Choose **Extensions → Install from VSIX**. Open a trusted folder and select **Taskshift: Start Routed Session** or **Taskshift: Show Usage** in the Command Palette.
+
+From a clone, run `source shell/taskshift.sh` in Bash or Zsh for `taskshift_preview`, `taskshift_save` and `taskshift_usage`. Existing provider commands stay unchanged.
+
+</details>
+
+## First run
+
+```sh
+taskshift --doctor
+taskshift --models
+taskshift --setup
+taskshift -n "Implement pagination"
+taskshift
+```
+
+Setup is optional. It creates `~/.config/taskshift/config.json` once. Without settings Taskshift prefers Codex, then Claude. Pin a provider with `-p codex`, `-p claude` or `-p ollama`. Discovery lists cached Codex models, Claude aliases and local Ollama models. Verify access with your provider.
+
+Run from a trusted project. Providers may edit files or use tools. Use `--read-only` for the Codex read-only sandbox. A dry run (`-n`) previews the routing decision without running a model or printing the prompt.
+
+### Sessions and context
+
+Each line in a Taskshift session starts a new CLI call. The current request determines the tier. Up to ten previous complete exchanges fit within a default 4,000-character history allowance. History lives in memory, clears on provider changes, and excludes tool transcripts. Large exchanges can fall out of context. Files in the workspace persist.
+
+- Use `/clear`, `/stats`, `/policy economy`, `/policy quality`, `/policy balanced` and `/exit`.
+- Use `taskshift --context 0` to keep requests independent.
+- Use `taskshift --standalone "What is a queue?"` for a read-only, ephemeral Codex call from an empty temporary directory. CLI instructions and system overhead can still be substantial.
+- Use `--compact` for prose to collapse repeated blank lines. Avoid this for whitespace-sensitive content.
+- Use `taskshift --chat "Review my branch"` to open native Codex or Claude chat. Native chat selects once and bypasses Taskshift usage tracking.
+
+### Routing
 
 | Tier | Codex | Reasoning | Claude Code | Example |
 | --- | --- | --- | --- | --- |
-| fast | gpt-6-luna | low | haiku | Rename a local variable |
-| balanced | gpt-6.2-sol | medium | sonnet | Add a CSV export |
+| fast | gpt-6-luna | low | haiku | Fix spelling |
+| balanced | gpt-6.2-sol | medium | sonnet | Add CSV export |
 | deep | gpt-6.3-astra | high | opus | Diagnose a race condition |
 
-The English rules consider sensitive operations, complexity, task count, length and simple edits. Unclear tasks usually get balanced. Only the prompt is scored. The router cannot see the size of your codebase or verify the result. Short prompts in other languages may need a manual tier.
-
-- **balanced** is the default policy.
-- **economy** sends more short prompts to fast.
-- **quality** promotes more implementation work and long prompts to deep.
+English rules consider sensitive operations, complexity, task count, length and simple edits. `--policy economy` favors fast for short prompts. `--policy quality` promotes implementation work. `--tier deep` pins a tier. `--repo` checks Git-tracked filenames mentioned in the prompt and promotes work touching three files or two directories. It does not analyze dependencies.
 
 ```sh
-taskshift --policy economy "List the project folders"
-taskshift --policy quality "Build an import endpoint"
-taskshift --tier deep "Review my diff"
-taskshift --chat "Help me debug this flaky test"
-taskshift --report < task.txt
+taskshift --repo -n "Update taskshift.py and tests/test_taskshift.py"
+taskshift --split -n "Fix spelling, then implement pagination, then review authentication"
+taskshift --steps < tasks.txt
 ```
 
-Each invocation selects once. Interactive chat keeps the initial model for follow-ups unless you switch it in the CLI. Start a new task to route again. Existing `codex` and `claude` commands stay unchanged.
+Preview split requests first. `--split` uses explicit transitions such as “, then”. `--steps` takes one nonempty line per task. Steps run sequentially in the same workspace with independent prompts and stop on failure. Include all necessary constraints in each step. Each call incurs its own provider overhead.
 
-## Use your own models
-
-Model access and pricing vary by account. Set any combination of `TASKSHIFT_<PROVIDER>_<TIER>` variables in your shell profile. Use model IDs supported by your CLI and, for Codex, the reasoning level in the table.
+### Verify and escalate
 
 ```sh
-export TASKSHIFT_PROVIDER=claude
-export TASKSHIFT_POLICY=economy
-export TASKSHIFT_CLAUDE_BALANCED=sonnet
-export TASKSHIFT_CODEX_FAST=gpt-6-luna
+taskshift --check "python3 -m unittest discover -s tests" --escalate --learn "Fix the parser bug"
 ```
 
-## Cost and privacy
+Supply a trusted local command. It runs **outside the provider sandbox** without a shell after a successful provider call. A failed check can trigger one higher-tier attempt on the same provider, followed by another check. The retry sees the workspace and a failure notice. Check output stays local. Use this for reversible, repeatable tasks. Provider errors never trigger a retry. A passing check only verifies what the command covers.
 
-- Preview a route with `-n` or `--dry-run`. The JSON omits prompt text and works offline.
-- Normal runs inherit the CLI's credentials, tools, permissions and logging. A task may change files. Use `--read-only` to request Codex's read-only sandbox. Only run trusted prompts.
-- One-shot prompts reach the child process via stdin. Use a pipe to keep prompt text out of shell history and command arguments. Interactive mode passes the initial prompt as an argument.
-- `--report` buffers CLI output until completion, prints answer text on stdout and usage on stderr. Claude can also report estimated USD. Taskshift stores no prompt history.
-- [Claude's budget flag](https://code.claude.com/docs/en/cli-reference) checks estimated spend and can overshoot. Taskshift rejects budgets for Codex or interactive sessions.
-- A cheaper model can require more retries. CLI context, tool output and cache hits affect actual cost. Compare usage and correctness on representative tasks before choosing a policy. No savings percentage is guaranteed.
+With `--learn`, three failures among the five latest checked attempts for a model, tier and task category promote future matching requests one tier. This history spans projects sharing a settings directory. Use `TASKSHIFT_HOME` to isolate projects.
+
+### Usage and budgets
+
+```sh
+taskshift --report "Summarize the README"
+taskshift --stats today
+taskshift --stats month --json
+taskshift --watch
+taskshift --daily-tokens 100000 --monthly-tokens 2000000 "Review the diff"
+taskshift -p claude --budget 0.50 --report "Explain this project"
+```
+
+Tracked calls buffer the answer until completion. The dashboard shows reported input including cached reads, cached reads separately, output, known USD, and passed/failed checks. Ollama CLI totals are unknown. Codex needs your own model prices. Claude may supply an estimate. Subscription quotas and bills can differ.
+
+Daily and monthly targets use local calendar dates and check **before** each attempt. A running call or concurrent calls can exceed a target. Missing measurements in the period block further calls under the corresponding target. Interrupted, native and untracked calls may be absent. Claude's [per-call budget](https://code.claude.com/docs/en/cli-reference) is also approximate.
+
+Sessions and reports track by default. Use `--track` for other calls or `--no-track` to disable recording. Checks and targets require tracking. The SQLite file `usage.sqlite3` next to your settings stores dates, routing labels, counts, estimates and status. Taskshift saves no prompts or answers there. Providers have their own history policies. Pipe sensitive prompts over stdin to avoid shell history.
+
+## Configuration
+
+Example settings with optional cross-provider routing. Replace the illustrative price entry with your model ID and actual USD rates per million **uncached input, cached input, output** tokens. Missing Codex prices are filled in on the next tracked call after adding rates.
+
+```json
+{
+  "provider": "codex",
+  "policy": "balanced",
+  "track": true,
+  "context": 4000,
+  "routes": {"fast": "ollama", "balanced": "codex", "deep": "claude"},
+  "rates": {"example-model": [2, 0.5, 8]}
+}
+```
+
+Only `--auto` activates the routes map. Unmapped tiers use the selected provider. Review destinations with `taskshift --auto -n "your task"`. A provider change clears conversation history, but workspace files remain available. Ollama uses `qwen2.5-coder:7b` by default and may download it. It generates text without an agent tool loop.
+
+Override models using `TASKSHIFT_<PROVIDER>_<TIER>`, for example `TASKSHIFT_OLLAMA_FAST` or `TASKSHIFT_CODEX_DEEP`. Set `TASKSHIFT_PROVIDER` and `TASKSHIFT_POLICY` to override saved defaults. Optional settings include `repo`, `learn`, `daily_tokens`, `monthly_tokens`, `daily_usd` and `monthly_usd`.
 
 ## Contribute
 
-Run `python3 -m unittest discover -s tests -v`. The suite uses stand-in CLIs and requires no account or token spend. For routing changes, include a sanitized prompt and a regression test for the intended tier. Please leave credentials and private repository details out of issues.
+Run `python3 -m unittest discover -s tests -v`. Tests use stand-in CLIs and need no account. For routing changes include a sanitized prompt and expected tier. Measure quality and usage on representative tasks before assuming savings.
 
 [MIT license](LICENSE)
