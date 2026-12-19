@@ -61,6 +61,18 @@ Setup is optional. It creates `~/.config/taskshift/config.json` once. Without se
 
 Run from a trusted project. Providers may edit files or use tools. Use `--read-only` for the Codex read-only sandbox. A dry run (`-n`) previews the routing decision without running a model or printing the prompt.
 
+### Start with /ts
+
+In Bash, add this line to `~/.bashrc` or source `shell/taskshift.sh` from a clone.
+
+```bash
+/ts() { command taskshift "$@"; }
+```
+
+Open a new terminal in your project and type `/ts` once. Enter plain prompts at `taskshift>`. Use `/exit` to return to the shell. For a free routing preview session, start with `/ts -n`.
+
+This shortcut runs in your shell. It cannot change routing inside an existing Codex or Claude chat.
+
 ### Sessions and context
 
 Each line in a Taskshift session starts a new CLI call. The current request determines the tier. Up to ten previous complete exchanges fit within a default 4,000-character history allowance. History lives in memory, clears on provider changes, and excludes tool transcripts. Large exchanges can fall out of context. Files in the workspace persist.

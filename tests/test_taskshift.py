@@ -226,3 +226,16 @@ print(json.dumps({"type":"turn.completed","usage":
         self.assertIn("Previous conversation:", output.getvalue())
         self.assertTrue(output.getvalue().endswith("\nfresh\n"))
         self.assertEqual({r["tier"] for r in self.stats()}, {"fast", "balanced"})
+
+    def test_bash_session_shortcut(self):
+        import shutil
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("Bash unavailable")
+        self.fake("taskshift", "print(json.dumps(sys.argv[1:]))")
+        result = subprocess.run(
+            [bash, "--noprofile", "--norc", "-c",
+             'source shell/taskshift.sh && /ts && /ts -n "Fix a typo"'],
+            cwd=SCRIPT.parent, env=self.env, text=True, capture_output=True, check=True)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [[], ["-n", "Fix a typo"]])
